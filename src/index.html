@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heimdall - E/S discrètes</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f3f6fa; color: #172033; }
+    body { max-width: 720px; margin: 3rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .4rem; }
+    .subtitle { color: #596579; margin-top: 0; }
+    .card { background: white; border: 1px solid #dce3ec; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    .state { font-weight: 700; }
+    .active { color: #087443; }
+    .inactive { color: #596579; }
+    button { border: 0; border-radius: 8px; padding: .7rem 1rem; margin: .5rem .5rem 0 0; font: inherit; cursor: pointer; color: white; background: #2459c4; }
+    button.off { background: #596579; }
+    button:disabled { opacity: .5; cursor: wait; }
+    #message { min-height: 1.5rem; color: #a33b2f; }
+  </style>
+</head>
+<body>
+  <h1>Heimdall</h1>
+  <p class="subtitle">Supervision des entrées/sorties discrètes</p>
+
+  <section class="card row">
+    <div>
+      <h2>Entrée discrète</h2>
+      <p>sw0 — bouton utilisateur</p>
+    </div>
+    <span id="input-state" class="state inactive">Lecture…</span>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <h2>Sortie discrète</h2>
+        <p>led0 — LED LD1</p>
+      </div>
+      <span id="output-state" class="state inactive">Lecture…</span>
+    </div>
+    <button id="activate">Activer</button>
+    <button id="deactivate" class="off">Désactiver</button>
+  </section>
+  <p id="message" role="status"></p>
+
+  <script>
+    const inputState = document.querySelector('#input-state');
+    const outputState = document.querySelector('#output-state');
+    const message = document.querySelector('#message');
+    const buttons = [...document.querySelectorAll('button')];
+
+    function showState(element, active) {
+      element.textContent = active ? 'Active' : 'Inactive';
+      element.className = `state ${active ? 'active' : 'inactive'}`;
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch('/api/state', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const state = await response.json();
+        showState(inputState, state.input);
+        showState(outputState, state.output);
+        message.textContent = '';
+      } catch (error) {
+        message.textContent = `Impossible de lire l'état : ${error.message}`;
+      }
+    }
+
+    async function setOutput(active) {
+      buttons.forEach(button => button.disabled = true);
+      try {
+        const response = await fetch('/api/output', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: active ? '1' : '0'
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await refresh();
+      } catch (error) {
+        message.textContent = `Impossible de commander la sortie : ${error.message}`;
+      } finally {
+        buttons.forEach(button => button.disabled = false);
+      }
+    }
+
+    document.querySelector('#activate').addEventListener('click', () => setOutput(true));
+    document.querySelector('#deactivate').addEventListener('click', () => setOutput(false));
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>
