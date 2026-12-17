@@ -17,7 +17,10 @@
     button { border: 0; border-radius: 8px; padding: .7rem 1rem; margin: .5rem .5rem 0 0; font: inherit; cursor: pointer; color: white; background: #2459c4; }
     button.off { background: #596579; }
     button:disabled { opacity: .5; cursor: wait; }
+    label { display: block; margin: .8rem 0 .3rem; font-weight: 600; }
+    input, select { box-sizing: border-box; width: 100%; max-width: 24rem; padding: .6rem; border: 1px solid #aeb9c8; border-radius: 6px; font: inherit; }
     #message { min-height: 1.5rem; color: #a33b2f; }
+    #network-message { min-height: 1.5rem; color: #2459c4; }
   </style>
 </head>
 <body>
@@ -45,10 +48,37 @@
   </section>
   <p id="message" role="status"></p>
 
+  <section class="card">
+    <h2>Réseau Ethernet</h2>
+    <p id="network-current">Lecture de la configuration…</p>
+    <form id="network-form">
+      <label for="network-mode">Attribution IPv4</label>
+      <select id="network-mode">
+        <option value="dhcp">Dynamique (DHCP)</option>
+        <option value="static">Statique</option>
+      </select>
+      <div id="static-fields" hidden>
+        <label for="network-address">Adresse IP</label>
+        <input id="network-address" type="text" inputmode="decimal" value="192.168.1.50" required>
+        <label for="network-netmask">Masque</label>
+        <input id="network-netmask" type="text" inputmode="decimal" value="255.255.255.0" required>
+        <label for="network-gateway">Passerelle</label>
+        <input id="network-gateway" type="text" inputmode="decimal" value="192.168.1.1" required>
+      </div>
+      <button id="network-apply" type="submit">Appliquer</button>
+    </form>
+    <p id="network-message" role="status"></p>
+  </section>
+
   <script>
     const inputState = document.querySelector('#input-state');
     const outputState = document.querySelector('#output-state');
     const message = document.querySelector('#message');
+    const networkMode = document.querySelector('#network-mode');
+    const staticFields = document.querySelector('#static-fields');
+    const networkCurrent = document.querySelector('#network-current');
+    const networkMessage = document.querySelector('#network-message');
+    const networkApply = document.querySelector('#network-apply');
     const buttons = [...document.querySelectorAll('button')];
 
     function showState(element, active) {
@@ -66,6 +96,41 @@
         message.textContent = '';
       } catch (error) {
         message.textContent = `Impossible de lire l'état : ${error.message}`;
+      }
+    }
+
+    function updateStaticFields() {
+      const isStatic = networkMode.value === 'static';
+      staticFields.hidden = !isStatic;
+      staticFields.querySelectorAll('input').forEach(input => input.required = isStatic);
+    }
+
+    async function refreshNetwork() {
+      try {
+        const response = await fetch('/api/network', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const network = await response.json();
+        networkMode.value = network.mode;
+        document.querySelector('#network-address').value = network.address;
+        document.querySelector('#network-netmask').value = network.netmask;
+        document.querySelector('#network-gateway').value = network.gateway;
+        updateStaticFields();
+        networkCurrent.textContent =
+          `Mode actif : ${network.mode === 'static' ? 'statique' : 'DHCP'}`
+          + (network.ip ? ` — adresse : ${network.ip}` : ' — attente d’une adresse');
+        if (network.error) {
+          networkMessage.textContent = `Échec de la configuration réseau (${network.error}).`;
+          networkApply.disabled = false;
+        } else if (network.pending) {
+          networkMessage.textContent = 'Changement de configuration en cours…';
+          networkApply.disabled = true;
+        } else {
+          networkMessage.textContent = '';
+          networkApply.disabled = false;
+        }
+      } catch (error) {
+        networkCurrent.textContent = 'Configuration réseau indisponible.';
+        networkMessage.textContent = `Impossible de lire la configuration : ${error.message}`;
       }
     }
 
@@ -88,6 +153,50 @@
 
     document.querySelector('#activate').addEventListener('click', () => setOutput(true));
     document.querySelector('#deactivate').addEventListener('click', () => setOutput(false));
+    networkMode.addEventListener('change', updateStaticFields);
+    document.querySelector('#network-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const settings = { mode: networkMode.value };
+      if (settings.mode === 'static') {
+        settings.address = document.querySelector('#network-address').value.trim();
+        settings.netmask = document.querySelector('#network-netmask').value.trim();
+        settings.gateway = document.querySelector('#network-gateway').value.trim();
+      }
+
+      networkApply.disabled = true;
+      networkMessage.textContent = 'Application de la configuration réseau…';
+      try {
+        const response = await fetch('/api/network/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(settings)
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        networkMessage.textContent =
+          'Configuration acceptée. Le serveur redémarre; une nouvelle adresse peut être nécessaire.';
+        if (settings.mode === 'static') {
+          const link = document.createElement('a');
+          link.href = `http://${settings.address}/`;
+          link.textContent = `http://${settings.address}/`;
+          networkMessage.append(' Ouvrir ensuite : ', link);
+          setTimeout(() => {
+            networkApply.disabled = false;
+          }, 3000);
+        } else {
+          networkMessage.textContent += ' Consultez la console série pour connaître l’adresse DHCP.';
+          setTimeout(async () => {
+            networkApply.disabled = false;
+            await refreshNetwork();
+          }, 3000);
+        }
+      } catch (error) {
+        networkMessage.textContent = `Impossible d’appliquer la configuration : ${error.message}`;
+        networkApply.disabled = false;
+      }
+    });
+
+    refreshNetwork();
     refresh();
     setInterval(refresh, 1000);
   </script>
