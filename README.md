@@ -14,6 +14,17 @@ cd /home/jsc/zephyrproject/Heimdall
 ../.venv/bin/west build -b nucleo_h753zi -d build .
 ```
 
+## Organisation du code
+
+- `src/main.c` orchestre l'initialisation et la boucle principale.
+- `src/io.c` / `src/io.h` gèrent les GPIO et leur état.
+- `src/network.c` / `src/network.h` gèrent DHCP, IPv4 statique et les changements
+  réseau asynchrones.
+- `src/storage.c` / `src/storage.h` encapsulent ZMS et la persistance du nom et
+  de la configuration réseau.
+- `src/web.c` / `src/web.h` contiennent la page embarquée et les routes HTTP.
+- `src/app_settings.h` définit le modèle partagé des paramètres réseau.
+
 ## Programmation de la carte
 
 Connecter la carte en USB puis exécuter :

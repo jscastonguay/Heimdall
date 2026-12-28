@@ -3,7 +3,13 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(heimdall)
 
-target_sources(app PRIVATE src/main.c)
+target_sources(app PRIVATE
+  src/io.c
+  src/main.c
+  src/network.c
+  src/storage.c
+  src/web.c
+)
 
 set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated/)
 
