@@ -26,6 +26,17 @@
 <body>
   <h1>Heimdall</h1>
   <p class="subtitle">Supervision des entrées/sorties discrètes</p>
+  <p class="subtitle">Version @HEIMDALL_VERSION@</p>
+
+  <section class="card">
+    <h2>Nom</h2>
+    <form id="name-form">
+      <label for="device-name">Nom de l’appareil</label>
+      <input id="device-name" type="text" maxlength="32" required>
+      <button id="name-save" type="submit">Enregistrer le nom</button>
+    </form>
+    <p id="name-message" role="status"></p>
+  </section>
 
   <section class="card row">
     <div>
@@ -79,7 +90,21 @@
     const networkCurrent = document.querySelector('#network-current');
     const networkMessage = document.querySelector('#network-message');
     const networkApply = document.querySelector('#network-apply');
+    const deviceName = document.querySelector('#device-name');
+    const nameMessage = document.querySelector('#name-message');
+    const nameSave = document.querySelector('#name-save');
     const buttons = [...document.querySelectorAll('button')];
+
+    async function refreshDeviceName() {
+      try {
+        const response = await fetch('/api/name', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const name = await response.json();
+        deviceName.value = name.name;
+      } catch (error) {
+        nameMessage.textContent = `Impossible de lire le nom : ${error.message}`;
+      }
+    }
 
     function showState(element, active) {
       element.textContent = active ? 'Active' : 'Inactive';
@@ -154,6 +179,24 @@
     document.querySelector('#activate').addEventListener('click', () => setOutput(true));
     document.querySelector('#deactivate').addEventListener('click', () => setOutput(false));
     networkMode.addEventListener('change', updateStaticFields);
+    document.querySelector('#name-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      nameSave.disabled = true;
+      nameMessage.textContent = 'Enregistrement du nom…';
+      try {
+        const response = await fetch('/api/name/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: deviceName.value.trim() })
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        nameMessage.textContent = 'Nom enregistré.';
+      } catch (error) {
+        nameMessage.textContent = `Impossible d’enregistrer le nom : ${error.message}`;
+      } finally {
+        nameSave.disabled = false;
+      }
+    });
     document.querySelector('#network-form').addEventListener('submit', async event => {
       event.preventDefault();
       const settings = { mode: networkMode.value };
@@ -196,6 +239,7 @@
       }
     });
 
+    refreshDeviceName();
     refreshNetwork();
     refresh();
     setInterval(refresh, 1000);

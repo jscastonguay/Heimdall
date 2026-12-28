@@ -4,15 +4,32 @@
 #include <string.h>
 
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/flash.h>
 #include <zephyr/data/json.h>
 #include <zephyr/kernel.h>
+#include <zephyr/kvss/zms.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/dhcpv4.h>
 #include <zephyr/net/http/server.h>
 #include <zephyr/net/http/service.h>
 #include <zephyr/net/net_ip.h>
 #include <zephyr/net/net_mgmt.h>
+#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/printk.h>
+
+#include "version.h"
+
+#define DEVICE_NAME_MAX_LENGTH 32
+#define DEVICE_NAME_BUFFER_SIZE (DEVICE_NAME_MAX_LENGTH + 1)
+#define DEVICE_NAME_JSON_BUFFER_SIZE (DEVICE_NAME_BUFFER_SIZE * 6 + 16)
+#define STORAGE_NAME_ID 1
+#define STORAGE_NETWORK_ID 2
+#define NETWORK_SETTINGS_FORMAT_VERSION 1
+
+#define STORAGE_PARTITION storage_partition
+#define STORAGE_PARTITION_DEVICE PARTITION_DEVICE(STORAGE_PARTITION)
+#define STORAGE_PARTITION_OFFSET PARTITION_OFFSET(STORAGE_PARTITION)
+#define STORAGE_PARTITION_SIZE PARTITION_SIZE(STORAGE_PARTITION)
 
 static const struct gpio_dt_spec discrete_input =
 	GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
@@ -41,6 +58,22 @@ struct network_request {
 	char *netmask;
 	char *gateway;
 };
+
+struct name_request {
+	char name[DEVICE_NAME_BUFFER_SIZE];
+};
+
+struct stored_network_settings {
+	uint8_t format_version;
+	uint8_t mode;
+	uint8_t address[4];
+	uint8_t netmask[4];
+	uint8_t gateway[4];
+};
+
+static struct zms_fs config_storage;
+static K_MUTEX_DEFINE(name_state_lock);
+static char device_name[DEVICE_NAME_BUFFER_SIZE] = "Heimdall";
 
 static K_MUTEX_DEFINE(network_state_lock);
 static struct net_if *network_iface;
@@ -188,6 +221,144 @@ static const struct json_obj_descr network_request_descr[] = {
 	JSON_OBJ_DESCR_PRIM(struct network_request, gateway, JSON_TOK_STRING),
 };
 
+static const struct json_obj_descr name_request_descr[] = {
+	JSON_OBJ_DESCR_PRIM(struct name_request, name, JSON_TOK_STRING_BUF),
+};
+
+static const struct json_obj_descr name_response_descr[] = {
+	JSON_OBJ_DESCR_PRIM(struct name_request, name, JSON_TOK_STRING_BUF),
+};
+
+static int name_status_handler(struct http_client_ctx *client,
+			       enum http_transaction_status status,
+			       const struct http_request_ctx *request_ctx,
+			       struct http_response_ctx *response_ctx, void *user_data)
+{
+	static char response[DEVICE_NAME_JSON_BUFFER_SIZE];
+	struct name_request current_name = { 0 };
+	int ret;
+
+	ARG_UNUSED(client);
+	ARG_UNUSED(request_ctx);
+	ARG_UNUSED(user_data);
+
+	if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+		return 0;
+	}
+
+	k_mutex_lock(&name_state_lock, K_FOREVER);
+	snprintk(current_name.name, sizeof(current_name.name), "%s", device_name);
+	k_mutex_unlock(&name_state_lock);
+
+	ret = json_obj_encode_buf(name_response_descr, ARRAY_SIZE(name_response_descr),
+				  &current_name, response, sizeof(response));
+	if (ret < 0) {
+		return ret;
+	}
+
+	response_ctx->status = HTTP_200_OK;
+	response_ctx->body = (const uint8_t *)response;
+	response_ctx->body_len = strlen(response);
+	response_ctx->final_chunk = true;
+	return 0;
+}
+
+static struct http_resource_detail_dynamic name_status_resource_detail = {
+	.common = {
+		.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+		.bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		.content_type = "application/json",
+	},
+	.cb = name_status_handler,
+};
+
+static int name_config_handler(struct http_client_ctx *client,
+			       enum http_transaction_status status,
+			       const struct http_request_ctx *request_ctx,
+			       struct http_response_ctx *response_ctx, void *user_data)
+{
+	static char payload[DEVICE_NAME_JSON_BUFFER_SIZE];
+	static size_t payload_length;
+	static bool invalid_payload;
+	static const uint8_t saved_response[] = "{\"saved\":true}";
+	static const uint8_t invalid_response[] = "{\"error\":\"nom invalide\"}";
+	static const uint8_t storage_error_response[] = "{\"error\":\"sauvegarde impossible\"}";
+	struct name_request requested = { 0 };
+	int64_t fields;
+	ssize_t ret;
+
+	ARG_UNUSED(client);
+	ARG_UNUSED(user_data);
+
+	if (status == HTTP_SERVER_TRANSACTION_ABORTED ||
+	    status == HTTP_SERVER_TRANSACTION_COMPLETE) {
+		payload_length = 0;
+		invalid_payload = false;
+		return 0;
+	}
+
+	if (request_ctx->data_len > sizeof(payload) - 1 - payload_length) {
+		invalid_payload = true;
+	} else if (request_ctx->data_len > 0 && !invalid_payload) {
+		memcpy(payload + payload_length, request_ctx->data, request_ctx->data_len);
+		payload_length += request_ctx->data_len;
+	}
+
+	if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+		return 0;
+	}
+
+	if (invalid_payload || payload_length == 0) {
+		fields = -EINVAL;
+	} else {
+		payload[payload_length] = '\0';
+		fields = json_obj_parse(payload, payload_length, name_request_descr,
+					ARRAY_SIZE(name_request_descr), &requested);
+	}
+	payload_length = 0;
+	invalid_payload = false;
+
+	if (fields < 0 || (fields & BIT(0)) == 0 || requested.name[0] == '\0') {
+		response_ctx->status = HTTP_400_BAD_REQUEST;
+		response_ctx->body = invalid_response;
+		response_ctx->body_len = sizeof(invalid_response) - 1;
+		response_ctx->final_chunk = true;
+		return 0;
+	}
+
+	ret = zms_write(&config_storage, STORAGE_NAME_ID, requested.name,
+			strlen(requested.name) + 1);
+	if (ret < 0) {
+		printk("Erreur %d : sauvegarde du nom dans ZMS\n", (int)ret);
+		response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
+		response_ctx->body = storage_error_response;
+		response_ctx->body_len = sizeof(storage_error_response) - 1;
+		response_ctx->final_chunk = true;
+		return 0;
+	}
+
+	k_mutex_lock(&name_state_lock, K_FOREVER);
+	snprintk(device_name, sizeof(device_name), "%s", requested.name);
+	k_mutex_unlock(&name_state_lock);
+	printk("Nom sauvegardé dans ZMS (%u octets)\n",
+	       (unsigned int)strlen(requested.name));
+
+	response_ctx->status = HTTP_200_OK;
+	response_ctx->body = saved_response;
+	response_ctx->body_len = sizeof(saved_response) - 1;
+	response_ctx->final_chunk = true;
+	return 0;
+}
+
+static struct http_resource_detail_dynamic name_config_resource_detail = {
+	.common = {
+		.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+		.bitmask_of_supported_http_methods = BIT(HTTP_POST),
+		.content_type = "application/json",
+	},
+	.cb = name_config_handler,
+};
+
 static int network_status_handler(struct http_client_ctx *client,
 				  enum http_transaction_status status,
 				  const struct http_request_ctx *request_ctx,
@@ -266,6 +437,113 @@ static bool is_valid_netmask(const struct net_in_addr *netmask)
 	}
 
 	return true;
+}
+
+static int save_network_settings(const struct network_settings *settings)
+{
+	struct stored_network_settings stored = {
+		.format_version = NETWORK_SETTINGS_FORMAT_VERSION,
+		.mode = settings->mode,
+	};
+
+	memcpy(stored.address, settings->address.s4_addr, sizeof(stored.address));
+	memcpy(stored.netmask, settings->netmask.s4_addr, sizeof(stored.netmask));
+	memcpy(stored.gateway, settings->gateway.s4_addr, sizeof(stored.gateway));
+
+	ssize_t ret = zms_write(&config_storage, STORAGE_NETWORK_ID, &stored,
+				sizeof(stored));
+
+	return ret < 0 ? (int)ret : 0;
+}
+
+static int initialize_storage(void)
+{
+	struct flash_pages_info page_info;
+	size_t partition_size = STORAGE_PARTITION_SIZE;
+	int ret;
+
+	config_storage.flash_device = STORAGE_PARTITION_DEVICE;
+	if (!device_is_ready(config_storage.flash_device)) {
+		printk("Erreur : périphérique flash ZMS non prêt\n");
+		return -ENODEV;
+	}
+
+	config_storage.offset = STORAGE_PARTITION_OFFSET;
+	ret = flash_get_page_info_by_offs(config_storage.flash_device,
+					  config_storage.offset,
+					  &page_info);
+	if (ret < 0) {
+		printk("Erreur %d : lecture de la géométrie flash ZMS\n", ret);
+		return ret;
+	}
+
+	if (page_info.size == 0 || partition_size % page_info.size != 0 ||
+	    partition_size / page_info.size < 2) {
+		printk("Erreur : géométrie de partition ZMS invalide\n");
+		return -EINVAL;
+	}
+
+	config_storage.sector_size = page_info.size;
+	config_storage.sector_count = partition_size / page_info.size;
+	ret = zms_mount(&config_storage);
+	if (ret < 0) {
+		printk("Erreur %d : montage de ZMS\n", ret);
+		return ret;
+	}
+
+	char stored_name[DEVICE_NAME_BUFFER_SIZE] = { 0 };
+	ssize_t read_length = zms_read(&config_storage, STORAGE_NAME_ID, stored_name,
+				       sizeof(stored_name));
+
+	if (read_length > 0) {
+		if (read_length > sizeof(stored_name) ||
+		    stored_name[read_length - 1] != '\0') {
+			printk("Erreur : nom invalide dans ZMS\n");
+			return -EINVAL;
+		}
+		snprintk(device_name, sizeof(device_name), "%s", stored_name);
+		printk("Nom restauré depuis ZMS (%u octets)\n",
+		       (unsigned int)(read_length - 1));
+	} else if (read_length != -ENOENT) {
+		printk("Erreur %d : lecture du nom dans ZMS\n", (int)read_length);
+		return (int)read_length;
+	} else {
+		printk("Aucun nom sauvegardé dans ZMS; utilisation de %s\n", device_name);
+	}
+
+	struct stored_network_settings stored_network;
+
+	read_length = zms_read(&config_storage, STORAGE_NETWORK_ID, &stored_network,
+			       sizeof(stored_network));
+	if (read_length == -ENOENT) {
+		return 0;
+	}
+	if (read_length < 0) {
+		printk("Erreur %d : lecture de la configuration réseau dans ZMS\n",
+		       (int)read_length);
+		return (int)read_length;
+	}
+	if (read_length != sizeof(stored_network) ||
+	    stored_network.format_version != NETWORK_SETTINGS_FORMAT_VERSION ||
+	    stored_network.mode > NETWORK_MODE_STATIC) {
+		printk("Erreur : configuration réseau ZMS invalide ou incompatible\n");
+		return -EINVAL;
+	}
+
+	active_network.mode = stored_network.mode;
+	memcpy(active_network.address.s4_addr, stored_network.address,
+	       sizeof(stored_network.address));
+	memcpy(active_network.netmask.s4_addr, stored_network.netmask,
+	       sizeof(stored_network.netmask));
+	memcpy(active_network.gateway.s4_addr, stored_network.gateway,
+	       sizeof(stored_network.gateway));
+	if (active_network.mode == NETWORK_MODE_STATIC &&
+	    !is_valid_netmask(&active_network.netmask)) {
+		printk("Erreur : masque réseau ZMS invalide\n");
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 static int decode_network_request(char *payload, size_t length,
@@ -419,6 +697,10 @@ HTTP_SERVICE_DEFINE(heimdall_http_service, NULL, &http_port, 1, 1, NULL, NULL, N
 
 HTTP_RESOURCE_DEFINE(index_html_resource, heimdall_http_service, "/",
 		     &index_html_resource_detail);
+HTTP_RESOURCE_DEFINE(name_status_resource, heimdall_http_service, "/api/name",
+		     &name_status_resource_detail);
+HTTP_RESOURCE_DEFINE(name_config_resource, heimdall_http_service, "/api/name/config",
+		     &name_config_resource_detail);
 HTTP_RESOURCE_DEFINE(state_resource, heimdall_http_service, "/api/state",
 		     &state_resource_detail);
 HTTP_RESOURCE_DEFINE(output_resource, heimdall_http_service, "/api/output",
@@ -585,9 +867,21 @@ static void network_config_work_handler(struct k_work *work)
 			       rollback_ret);
 		}
 	} else {
-		k_mutex_lock(&network_state_lock, K_FOREVER);
-		active_network = requested;
-		k_mutex_unlock(&network_state_lock);
+		ret = save_network_settings(&requested);
+		if (ret < 0) {
+			printk("Erreur %d : sauvegarde de la configuration réseau dans ZMS\n",
+			       ret);
+			rollback_ret = restore_network_settings(network_iface, &requested,
+								&current);
+			if (rollback_ret < 0) {
+				printk("Erreur %d : restauration de l'ancienne configuration réseau\n",
+				       rollback_ret);
+			}
+		} else {
+			k_mutex_lock(&network_state_lock, K_FOREVER);
+			active_network = requested;
+			k_mutex_unlock(&network_state_lock);
+		}
 	}
 
 	start_ret = http_server_start();
@@ -605,11 +899,31 @@ finish:
 	k_mutex_unlock(&network_state_lock);
 }
 
-static void start_dhcp_network(struct net_if *iface)
+static int start_configured_network(struct net_if *iface)
 {
+	struct network_settings settings;
+
 	network_iface = iface;
-	net_dhcpv4_start(iface);
-	printk("Configuration IPv4 par DHCP demandée\n");
+	k_mutex_lock(&network_state_lock, K_FOREVER);
+	settings = active_network;
+	k_mutex_unlock(&network_state_lock);
+
+	if (settings.mode == NETWORK_MODE_DHCP) {
+		net_dhcpv4_start(iface);
+		printk("Configuration IPv4 par DHCP demandée\n");
+		return 0;
+	}
+
+	int ret = configure_static_network(iface, &settings);
+
+	if (ret == 0) {
+		char address[NET_IPV4_ADDR_LEN];
+
+		net_addr_ntop(NET_AF_INET, &settings.address, address, sizeof(address));
+		printk("Configuration IPv4 statique appliquée : %s\n", address);
+	}
+
+	return ret;
 }
 
 int main(void)
@@ -620,6 +934,11 @@ int main(void)
 	ret = initialize_network_settings();
 	if (ret < 0) {
 		printk("Erreur %d : initialisation des paramètres IPv4\n", ret);
+		return ret;
+	}
+
+	ret = initialize_storage();
+	if (ret < 0) {
 		return ret;
 	}
 
@@ -660,7 +979,11 @@ int main(void)
 				     NET_EVENT_IPV4_ADDR_ADD | NET_EVENT_IPV4_ADDR_DEL);
 	net_mgmt_add_event_callback(&ipv4_callback);
 
-	start_dhcp_network(iface);
+	ret = start_configured_network(iface);
+	if (ret < 0) {
+		printk("Erreur %d : application de la configuration réseau sauvegardée\n", ret);
+		return ret;
+	}
 
 	ret = http_server_start();
 	if (ret < 0) {
@@ -668,7 +991,8 @@ int main(void)
 		return ret;
 	}
 
-	printk("Serveur HTTP en écoute sur le port %u\n", http_port);
+	printk("Heimdall %s — serveur HTTP en écoute sur le port %u\n",
+	       HEIMDALL_VERSION, http_port);
 
 	while (true) {
 		int state = gpio_pin_get_dt(&discrete_input);

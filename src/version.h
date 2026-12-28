@@ -1,0 +1,6 @@
+#ifndef HEIMDALL_VERSION_H
+#define HEIMDALL_VERSION_H
+
+#define HEIMDALL_VERSION "1.0.0"
+
+#endif
