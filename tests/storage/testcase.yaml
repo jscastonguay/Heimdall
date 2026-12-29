@@ -1,0 +1,9 @@
+tests:
+  heimdall.storage:
+    tags:
+      - heimdall
+      - storage
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

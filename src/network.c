@@ -9,6 +9,7 @@
 #include <zephyr/sys/printk.h>
 
 #include "network.h"
+#include "network_config.h"
 #include "storage.h"
 #include "web.h"
 
@@ -23,25 +24,6 @@ static int network_apply_error;
 static void network_config_work_handler(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(network_config_work, network_config_work_handler);
 static struct net_mgmt_event_callback ipv4_callback;
-
-static bool is_valid_netmask(const struct net_in_addr *netmask)
-{
-	bool saw_zero = false;
-
-	for (size_t i = 0; i < sizeof(netmask->s4_addr); i++) {
-		for (int bit = 7; bit >= 0; bit--) {
-			bool set = (netmask->s4_addr[i] & BIT(bit)) != 0;
-
-			if (!set) {
-				saw_zero = true;
-			} else if (saw_zero) {
-				return false;
-			}
-		}
-	}
-
-	return true;
-}
 
 static void ipv4_address_handler(struct net_mgmt_event_callback *callback,
 				 uint64_t event, struct net_if *iface)
@@ -200,8 +182,7 @@ int network_init(void)
 
 	ret = storage_load_network(&saved_settings);
 	if (ret == 0) {
-		if (saved_settings.mode == NETWORK_MODE_STATIC &&
-		    !is_valid_netmask(&saved_settings.netmask)) {
+		if (network_settings_validate(&saved_settings) < 0) {
 			printk("Erreur : masque réseau ZMS invalide\n");
 			return -EINVAL;
 		}
@@ -242,12 +223,9 @@ int network_submit_settings(const struct network_settings *settings)
 {
 	int ret;
 
-	if (settings == NULL ||
-	    (settings->mode != NETWORK_MODE_DHCP &&
-	     settings->mode != NETWORK_MODE_STATIC) ||
-	    (settings->mode == NETWORK_MODE_STATIC &&
-	     !is_valid_netmask(&settings->netmask))) {
-		return -EINVAL;
+	ret = network_settings_validate(settings);
+	if (ret < 0) {
+		return ret;
 	}
 
 	k_mutex_lock(&network_state_lock, K_FOREVER);

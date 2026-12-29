@@ -3,6 +3,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
+#include "device_name.h"
 #include "io.h"
 #include "network.h"
 #include "storage.h"
@@ -25,7 +26,7 @@ int main(void)
 		return ret;
 	}
 
-	ret = web_init();
+	ret = device_name_init();
 	if (ret < 0) {
 		return ret;
 	}

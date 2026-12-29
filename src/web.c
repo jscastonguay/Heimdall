@@ -10,28 +10,18 @@
 #include <zephyr/net/net_ip.h>
 #include <zephyr/sys/printk.h>
 
+#include "device_name.h"
 #include "io.h"
 #include "network.h"
-#include "storage.h"
+#include "network_config.h"
 #include "web.h"
 
-#define DEVICE_NAME_MAX_LENGTH 32
-#define DEVICE_NAME_BUFFER_SIZE (DEVICE_NAME_MAX_LENGTH + 1)
 #define DEVICE_NAME_JSON_BUFFER_SIZE (DEVICE_NAME_BUFFER_SIZE * 6 + 16)
-
-struct network_request {
-	char *mode;
-	char *address;
-	char *netmask;
-	char *gateway;
-};
 
 struct name_request {
 	char name[DEVICE_NAME_BUFFER_SIZE];
 };
 
-static K_MUTEX_DEFINE(name_state_lock);
-static char device_name[DEVICE_NAME_BUFFER_SIZE] = "Heimdall";
 static uint16_t http_port = 80;
 
 static const uint8_t index_html[] = {
@@ -176,9 +166,10 @@ static int name_status_handler(struct http_client_ctx *client,
 		return 0;
 	}
 
-	k_mutex_lock(&name_state_lock, K_FOREVER);
-	snprintk(current_name.name, sizeof(current_name.name), "%s", device_name);
-	k_mutex_unlock(&name_state_lock);
+	ret = device_name_copy(current_name.name, sizeof(current_name.name));
+	if (ret < 0) {
+		return ret;
+	}
 
 	ret = json_obj_encode_buf(name_response_descr, ARRAY_SIZE(name_response_descr),
 				  &current_name, response, sizeof(response));
@@ -256,7 +247,7 @@ static int name_config_handler(struct http_client_ctx *client,
 		return 0;
 	}
 
-	ret = storage_save_name(requested.name);
+	ret = device_name_update(requested.name);
 	if (ret < 0) {
 		printk("Erreur %d : sauvegarde du nom dans ZMS\n", ret);
 		response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
@@ -265,12 +256,6 @@ static int name_config_handler(struct http_client_ctx *client,
 		response_ctx->final_chunk = true;
 		return 0;
 	}
-
-	k_mutex_lock(&name_state_lock, K_FOREVER);
-	snprintk(device_name, sizeof(device_name), "%s", requested.name);
-	k_mutex_unlock(&name_state_lock);
-	printk("Nom sauvegardé dans ZMS (%u octets)\n",
-	       (unsigned int)strlen(requested.name));
 
 	response_ctx->status = HTTP_200_OK;
 	response_ctx->body = saved_response;
@@ -286,13 +271,6 @@ static struct http_resource_detail_dynamic name_config_resource_detail = {
 		.content_type = "application/json",
 	},
 	.cb = name_config_handler,
-};
-
-static const struct json_obj_descr network_request_descr[] = {
-	JSON_OBJ_DESCR_PRIM(struct network_request, mode, JSON_TOK_STRING),
-	JSON_OBJ_DESCR_PRIM(struct network_request, address, JSON_TOK_STRING),
-	JSON_OBJ_DESCR_PRIM(struct network_request, netmask, JSON_TOK_STRING),
-	JSON_OBJ_DESCR_PRIM(struct network_request, gateway, JSON_TOK_STRING),
 };
 
 static int network_status_handler(struct http_client_ctx *client,
@@ -350,47 +328,10 @@ static struct http_resource_detail_dynamic network_status_resource_detail = {
 static int decode_network_request(char *payload, size_t length,
 				  struct network_settings *settings)
 {
-	struct network_request request = { 0 };
 	struct network_status current;
-	int64_t fields;
-	int ret;
-
-	fields = json_obj_parse(payload, length, network_request_descr,
-				ARRAY_SIZE(network_request_descr), &request);
-	if (fields < 0 || (fields & BIT(0)) == 0) {
-		return -EINVAL;
-	}
 
 	network_get_status(&current);
-	*settings = current.settings;
-	if (strcmp(request.mode, "dhcp") == 0) {
-		settings->mode = NETWORK_MODE_DHCP;
-		return 0;
-	}
-
-	if (strcmp(request.mode, "static") != 0 ||
-	    (fields & (BIT(0) | BIT(1) | BIT(2) | BIT(3))) !=
-		    (BIT(0) | BIT(1) | BIT(2) | BIT(3))) {
-		return -EINVAL;
-	}
-
-	ret = net_addr_pton(NET_AF_INET, request.address, &settings->address);
-	if (ret < 0) {
-		return ret;
-	}
-
-	ret = net_addr_pton(NET_AF_INET, request.netmask, &settings->netmask);
-	if (ret < 0) {
-		return ret;
-	}
-
-	ret = net_addr_pton(NET_AF_INET, request.gateway, &settings->gateway);
-	if (ret < 0) {
-		return ret;
-	}
-
-	settings->mode = NETWORK_MODE_STATIC;
-	return 0;
+	return network_settings_parse(payload, length, &current.settings, settings);
 }
 
 static int network_config_handler(struct http_client_ctx *client,
@@ -497,24 +438,6 @@ HTTP_RESOURCE_DEFINE(network_status_resource, heimdall_http_service, "/api/netwo
 		     &network_status_resource_detail);
 HTTP_RESOURCE_DEFINE(network_config_resource, heimdall_http_service, "/api/network/config",
 		     &network_config_resource_detail);
-
-int web_init(void)
-{
-	char saved_name[DEVICE_NAME_BUFFER_SIZE];
-	int ret = storage_load_name(saved_name, sizeof(saved_name));
-
-	if (ret == -ENOENT) {
-		printk("Aucun nom sauvegardé dans ZMS; utilisation de %s\n", device_name);
-		return 0;
-	}
-	if (ret < 0) {
-		return ret;
-	}
-
-	snprintk(device_name, sizeof(device_name), "%s", saved_name);
-	printk("Nom restauré depuis ZMS (%u octets)\n", (unsigned int)(ret - 1));
-	return 0;
-}
 
 int web_server_start(void)
 {

@@ -7,10 +7,9 @@
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/printk.h>
 
+#include "device_name.h"
 #include "storage.h"
 
-#define DEVICE_NAME_MAX_LENGTH 32
-#define DEVICE_NAME_BUFFER_SIZE (DEVICE_NAME_MAX_LENGTH + 1)
 #define STORAGE_NAME_ID 1
 #define STORAGE_NETWORK_ID 2
 #define NETWORK_SETTINGS_FORMAT_VERSION 1
@@ -98,14 +97,22 @@ int storage_load_name(char *name, size_t name_size)
 
 int storage_save_name(const char *name)
 {
+	size_t name_length = 0;
 	ssize_t ret;
 
-	if (name == NULL || name[0] == '\0' ||
-	    strnlen(name, DEVICE_NAME_BUFFER_SIZE) >= DEVICE_NAME_BUFFER_SIZE) {
+	if (name == NULL) {
 		return -EINVAL;
 	}
 
-	ret = zms_write(&config_storage, STORAGE_NAME_ID, name, strlen(name) + 1);
+	while (name_length < DEVICE_NAME_BUFFER_SIZE && name[name_length] != '\0') {
+		name_length++;
+	}
+
+	if (name_length == 0 || name_length > DEVICE_NAME_MAX_LENGTH) {
+		return -EINVAL;
+	}
+
+	ret = zms_write(&config_storage, STORAGE_NAME_ID, name, name_length + 1);
 	return ret < 0 ? (int)ret : 0;
 }
 

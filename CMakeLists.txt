@@ -4,9 +4,11 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(heimdall)
 
 target_sources(app PRIVATE
+  src/device_name.c
   src/io.c
   src/main.c
   src/network.c
+  src/network_config.c
   src/storage.c
   src/web.c
 )

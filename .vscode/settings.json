@@ -1,0 +1,25 @@
+
+{
+    "C_Cpp.files.exclude": {
+        "**/build/twister-*/**": true,
+        "**/build/twister-out*/**": true,
+        "**/build/twister-coverage*/**": true,
+        "**/build/twister-final/**": true,
+        "**/build/twister-cov-final/**": true
+    },
+
+    "files.watcherExclude": {
+        "**/build/twister-*/**": true,
+        "**/build/twister-out*/**": true,
+        "**/build/twister-coverage*/**": true,
+        "**/build/twister-final/**": true,
+        "**/build/twister-cov-final/**": true
+    },
+
+    "search.exclude": {
+        "**/build/twister-*/**": true,
+        "**/build/twister-out*/**": true,
+        "**/build/twister-coverage*/**": true
+    }
+}
+
