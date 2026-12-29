@@ -7,6 +7,8 @@ target_sources(app PRIVATE
   src/device_name.c
   src/io.c
   src/main.c
+  src/mqtt_client.c
+  src/mqtt_config.c
   src/network.c
   src/network_config.c
   src/storage.c

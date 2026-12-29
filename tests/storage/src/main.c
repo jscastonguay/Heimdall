@@ -7,6 +7,7 @@
 #include <zephyr/sys/printk.h>
 #include <zephyr/ztest.h>
 
+#include "mqtt_config.h"
 #include "storage.h"
 
 #define STORAGE_PARTITION storage_partition
@@ -117,4 +118,27 @@ ZTEST(heimdall_storage, test_repeated_updates_remain_readable)
 
     zassert_equal(storage_load_name(name, sizeof(name)), sizeof("node-399"));
     zassert_equal(strcmp(name, "node-399"), 0);
+}
+
+ZTEST(heimdall_storage, test_mqtt_settings_are_saved_and_restored)
+{
+    struct mqtt_settings settings;
+    struct mqtt_settings restored;
+
+    mqtt_settings_defaults(&settings);
+    snprintk(settings.broker_host, sizeof(settings.broker_host), "broker.example");
+    snprintk(settings.ca_certificate, sizeof(settings.ca_certificate),
+	     "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n");
+    settings.tls_enabled = true;
+    settings.publish_period_seconds = 17;
+    settings.qos = 1;
+    zassert_ok(mqtt_settings_validate(&settings));
+    zassert_ok(storage_save_mqtt(&settings));
+    zassert_ok(storage_load_mqtt(&restored));
+
+    zassert_equal(strcmp(restored.broker_host, settings.broker_host), 0);
+    zassert_equal(strcmp(restored.ca_certificate, settings.ca_certificate), 0);
+    zassert_equal(restored.publish_period_seconds, 17);
+    zassert_equal(restored.qos, 1);
+    zassert_equal(restored.tls_enabled, true);
 }

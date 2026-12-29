@@ -7,6 +7,7 @@
 #include <zephyr/ztest.h>
 
 #include "device_name.h"
+#include "mqtt_config.h"
 #include "network_config.h"
 #include "storage.h"
 
@@ -166,4 +167,83 @@ ZTEST(heimdall_unit, test_name_rejects_empty_or_oversized_values)
     zassert_equal(device_name_update(oversized), -EINVAL);
     zassert_equal(device_name_update(unterminated), -EINVAL);
     zassert_equal(storage_save_name_fake.call_count, 0);
+}
+
+ZTEST(heimdall_unit, test_mqtt_defaults_are_valid_when_broker_is_disabled)
+{
+    struct mqtt_settings settings;
+
+    mqtt_settings_defaults(&settings);
+    zassert_ok(mqtt_settings_validate(&settings));
+    zassert_equal(settings.publish_period_seconds, 10);
+    zassert_equal(settings.port, 1883);
+    zassert_equal(settings.keepalive_seconds, 30);
+    zassert_false(settings.tls_enabled);
+}
+
+ZTEST(heimdall_unit, test_mqtt_configuration_requires_ca_for_enabled_tls)
+{
+    struct mqtt_settings settings;
+
+    mqtt_settings_defaults(&settings);
+    snprintk(settings.broker_host, sizeof(settings.broker_host), "broker.example");
+    settings.tls_enabled = true;
+    zassert_equal(mqtt_settings_validate(&settings), -EINVAL);
+}
+
+ZTEST(heimdall_unit, test_mqtt_configuration_validation_rejects_bad_options)
+{
+    struct mqtt_settings settings;
+
+    mqtt_settings_defaults(&settings);
+    settings.qos = 3;
+    zassert_equal(mqtt_settings_validate(&settings), -EINVAL);
+
+    mqtt_settings_defaults(&settings);
+    settings.publish_period_seconds = 0;
+    zassert_ok(mqtt_settings_validate(&settings));
+
+    settings.publish_period_seconds = 86401;
+    zassert_equal(mqtt_settings_validate(&settings), -EINVAL);
+}
+
+ZTEST(heimdall_unit, test_mqtt_command_requires_json_boolean)
+{
+    char turn_on[] = "{\"output\":true}";
+    char turn_off[] = "{\"output\":false}";
+    char invalid[] = "{\"output\":\"on\"}";
+    bool output = false;
+
+    zassert_ok(mqtt_command_parse(turn_on, strlen(turn_on), &output));
+    zassert_true(output);
+    zassert_ok(mqtt_command_parse(turn_off, strlen(turn_off), &output));
+    zassert_false(output);
+    zassert_equal(mqtt_command_parse(invalid, strlen(invalid), &output), -EINVAL);
+}
+
+ZTEST(heimdall_unit, test_mqtt_parser_preserves_secret_unless_cleared)
+{
+    char payload[] = "{\"broker_host\":\"mqtt.example\",\"client_id\":\"heimdall\","
+		     "\"username\":\"operator\",\"password\":\"\","
+		     "\"status_topic\":\"heimdall/status\","
+		     "\"command_topic\":\"heimdall/command\","
+		     "\"port\":8883,\"qos\":1,\"keepalive_seconds\":60,"
+		     "\"publish_period_seconds\":15,\"tls_enabled\":1,"
+		     "\"clean_session\":1,\"retain_status\":0,"
+		     "\"clear_password\":0,\"clear_ca_certificate\":0}";
+    struct mqtt_settings current;
+    struct mqtt_settings parsed;
+
+    mqtt_settings_defaults(&current);
+    snprintk(current.broker_host, sizeof(current.broker_host), "mqtt.example");
+    snprintk(current.username, sizeof(current.username), "operator");
+    snprintk(current.password, sizeof(current.password), "hidden");
+    snprintk(current.ca_certificate, sizeof(current.ca_certificate),
+	     "-----BEGIN CERTIFICATE-----\\nAQID\\n-----END CERTIFICATE-----");
+
+    zassert_ok(mqtt_settings_parse(payload, strlen(payload), &current, &parsed));
+    zassert_equal(strcmp(parsed.password, "hidden"), 0);
+    zassert_equal(strcmp(parsed.ca_certificate, current.ca_certificate), 0);
+    zassert_equal(parsed.qos, 1);
+    zassert_equal(parsed.publish_period_seconds, 15);
 }

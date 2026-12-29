@@ -12,7 +12,9 @@
 
 #define STORAGE_NAME_ID 1
 #define STORAGE_NETWORK_ID 2
+#define STORAGE_MQTT_ID 3
 #define NETWORK_SETTINGS_FORMAT_VERSION 1
+#define MQTT_SETTINGS_FORMAT_VERSION 1
 
 #define STORAGE_PARTITION storage_partition
 #define STORAGE_PARTITION_DEVICE PARTITION_DEVICE(STORAGE_PARTITION)
@@ -25,6 +27,11 @@ struct stored_network_settings {
     uint8_t address[4];
     uint8_t netmask[4];
     uint8_t gateway[4];
+};
+
+struct stored_mqtt_settings {
+	uint16_t format_version;
+	struct mqtt_settings settings;
 };
 
 static struct zms_fs config_storage;
@@ -164,5 +171,48 @@ int storage_save_network(const struct network_settings *settings)
     memcpy(stored.gateway, settings->gateway.s4_addr, sizeof(stored.gateway));
 
     ret = zms_write(&config_storage, STORAGE_NETWORK_ID, &stored, sizeof(stored));
+    return ret < 0 ? (int)ret : 0;
+}
+
+int storage_load_mqtt(struct mqtt_settings *settings)
+{
+    struct stored_mqtt_settings stored;
+    ssize_t read_length;
+
+    if (settings == NULL) {
+		return -EINVAL;
+    }
+
+    read_length = zms_read(&config_storage, STORAGE_MQTT_ID, &stored, sizeof(stored));
+    if (read_length < 0) {
+		if (read_length != -ENOENT) {
+			printk("Erreur %d : lecture de la configuration MQTT dans ZMS\n",
+			       (int)read_length);
+		}
+		return (int)read_length;
+    }
+    if (read_length != sizeof(stored) ||
+        stored.format_version != MQTT_SETTINGS_FORMAT_VERSION ||
+        mqtt_settings_validate(&stored.settings) < 0) {
+		printk("Erreur : configuration MQTT ZMS invalide ou incompatible\n");
+		return -EINVAL;
+    }
+
+    *settings = stored.settings;
+    return 0;
+}
+
+int storage_save_mqtt(const struct mqtt_settings *settings)
+{
+    struct stored_mqtt_settings stored = { 0 };
+    ssize_t ret;
+
+    if (mqtt_settings_validate(settings) < 0) {
+		return -EINVAL;
+    }
+
+    stored.format_version = MQTT_SETTINGS_FORMAT_VERSION;
+    stored.settings = *settings;
+    ret = zms_write(&config_storage, STORAGE_MQTT_ID, &stored, sizeof(stored));
     return ret < 0 ? (int)ret : 0;
 }

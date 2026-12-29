@@ -21,6 +21,10 @@
     input, select { box-sizing: border-box; width: 100%; max-width: 24rem; padding: .6rem; border: 1px solid #aeb9c8; border-radius: 6px; font: inherit; }
     #message { min-height: 1.5rem; color: #a33b2f; }
     #network-message { min-height: 1.5rem; color: #2459c4; }
+    #mqtt-message { min-height: 1.5rem; color: #2459c4; }
+    textarea { box-sizing: border-box; width: 100%; max-width: 40rem; padding: .6rem; border: 1px solid #aeb9c8; border-radius: 6px; font: inherit; }
+    .check-row { display: flex; align-items: center; gap: .5rem; margin: .8rem 0; }
+    .check-row input { width: auto; }
   </style>
 </head>
 <body>
@@ -81,6 +85,55 @@
     <p id="network-message" role="status"></p>
   </section>
 
+  <section class="card">
+    <h2>Client MQTT</h2>
+    <p id="mqtt-current">Lecture de la configuration…</p>
+    <form id="mqtt-form">
+      <label for="mqtt-host">Adresse du broker</label>
+      <input id="mqtt-host" type="text" maxlength="127" autocomplete="off"
+             placeholder="broker.exemple.local (vide pour désactiver)">
+      <label for="mqtt-port">Port</label>
+      <input id="mqtt-port" type="number" min="1" max="65535" required>
+      <label for="mqtt-client-id">Identifiant client</label>
+      <input id="mqtt-client-id" type="text" maxlength="63" required>
+      <label for="mqtt-username">Identifiant d’authentification (optionnel)</label>
+      <input id="mqtt-username" type="text" maxlength="63" autocomplete="username">
+      <label for="mqtt-password">Mot de passe</label>
+      <input id="mqtt-password" type="password" maxlength="95" autocomplete="new-password"
+             placeholder="Vide pour conserver le mot de passe enregistré">
+      <label class="check-row"><input id="mqtt-clear-password" type="checkbox">
+        Effacer le mot de passe enregistré</label>
+      <label for="mqtt-status-topic">Topic de statut (publication)</label>
+      <input id="mqtt-status-topic" type="text" maxlength="127" required>
+      <label for="mqtt-command-topic">Topic de commande (abonnement)</label>
+      <input id="mqtt-command-topic" type="text" maxlength="127" required>
+      <label for="mqtt-qos">QoS</label>
+      <select id="mqtt-qos">
+        <option value="0">0 — au plus une fois</option>
+        <option value="1">1 — au moins une fois</option>
+        <option value="2">2 — exactement une fois</option>
+      </select>
+      <label for="mqtt-period">Période de publication (secondes)</label>
+      <input id="mqtt-period" type="number" min="0" max="86400" required>
+      <small>0 désactive les publications périodiques; l'état est quand même publié à la connexion et lors d'un changement d'entrée.</small>
+      <label for="mqtt-keepalive">Keepalive MQTT (secondes)</label>
+      <input id="mqtt-keepalive" type="number" min="10" max="65535" required>
+      <label class="check-row"><input id="mqtt-tls" type="checkbox">
+        Utiliser TLS avec vérification du certificat du broker</label>
+      <label for="mqtt-ca">Certificat CA du broker (PEM)</label>
+      <textarea id="mqtt-ca" rows="8" maxlength="3071"
+                placeholder="Collez un certificat CA PEM pour le remplacer"></textarea>
+      <label class="check-row"><input id="mqtt-clear-ca" type="checkbox">
+        Effacer le certificat CA enregistré</label>
+      <label class="check-row"><input id="mqtt-clean-session" type="checkbox">
+        Session propre à chaque connexion</label>
+      <label class="check-row"><input id="mqtt-retain" type="checkbox">
+        Retenir le dernier statut publié</label>
+      <button id="mqtt-save" type="submit">Enregistrer la configuration MQTT</button>
+    </form>
+    <p id="mqtt-message" role="status"></p>
+  </section>
+
   <script>
     const inputState = document.querySelector('#input-state');
     const outputState = document.querySelector('#output-state');
@@ -93,6 +146,9 @@
     const deviceName = document.querySelector('#device-name');
     const nameMessage = document.querySelector('#name-message');
     const nameSave = document.querySelector('#name-save');
+    const mqttCurrent = document.querySelector('#mqtt-current');
+    const mqttMessage = document.querySelector('#mqtt-message');
+    const mqttSave = document.querySelector('#mqtt-save');
     const buttons = [...document.querySelectorAll('button')];
 
     async function refreshDeviceName() {
@@ -158,6 +214,43 @@
         networkMessage.textContent = `Impossible de lire la configuration : ${error.message}`;
       }
     }
+
+    async function refreshMqtt() {
+      try {
+        const response = await fetch('/api/mqtt', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const mqtt = await response.json();
+        document.querySelector('#mqtt-host').value = mqtt.broker_host;
+        document.querySelector('#mqtt-port').value = mqtt.port;
+        document.querySelector('#mqtt-client-id').value = mqtt.client_id;
+        document.querySelector('#mqtt-username').value = mqtt.username;
+        document.querySelector('#mqtt-status-topic').value = mqtt.status_topic;
+        document.querySelector('#mqtt-command-topic').value = mqtt.command_topic;
+        document.querySelector('#mqtt-qos').value = mqtt.qos;
+        document.querySelector('#mqtt-period').value = mqtt.publish_period_seconds;
+        document.querySelector('#mqtt-keepalive').value = mqtt.keepalive_seconds;
+        document.querySelector('#mqtt-tls').checked = !!mqtt.tls_enabled;
+        document.querySelector('#mqtt-clean-session').checked = !!mqtt.clean_session;
+        document.querySelector('#mqtt-retain').checked = !!mqtt.retain_status;
+        mqttCurrent.textContent = mqtt.broker_host
+          ? `Broker : ${mqtt.broker_host}:${mqtt.port} — ${mqtt.connected ? 'connecté' : 'déconnecté'}`
+          : 'Client MQTT désactivé (aucun broker configuré).';
+        if (mqtt.error) mqttMessage.textContent = `Dernière erreur MQTT : ${mqtt.error}`;
+        else if (mqtt.has_ca_certificate || mqtt.has_password)
+          mqttMessage.textContent = `Certificat CA : ${mqtt.has_ca_certificate ? 'enregistré' : 'absent'} — `
+            + `mot de passe : ${mqtt.has_password ? 'enregistré' : 'absent'}. Les secrets ne sont pas relus par le navigateur.`;
+      } catch (error) {
+        mqttCurrent.textContent = 'Configuration MQTT indisponible.';
+        mqttMessage.textContent = `Impossible de lire la configuration MQTT : ${error.message}`;
+      }
+    }
+
+    document.querySelector('#mqtt-tls').addEventListener('change', event => {
+      const port = document.querySelector('#mqtt-port');
+      if (port.value === '8883' || port.value === '1883') {
+        port.value = event.target.checked ? '8883' : '1883';
+      }
+    });
 
     async function setOutput(active) {
       buttons.forEach(button => button.disabled = true);
@@ -239,10 +332,55 @@
       }
     });
 
+    document.querySelector('#mqtt-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const settings = {
+        broker_host: document.querySelector('#mqtt-host').value.trim(),
+        port: Number(document.querySelector('#mqtt-port').value),
+        client_id: document.querySelector('#mqtt-client-id').value.trim(),
+        username: document.querySelector('#mqtt-username').value,
+        password: document.querySelector('#mqtt-password').value,
+        status_topic: document.querySelector('#mqtt-status-topic').value.trim(),
+        command_topic: document.querySelector('#mqtt-command-topic').value.trim(),
+        qos: Number(document.querySelector('#mqtt-qos').value),
+        publish_period_seconds: Number(document.querySelector('#mqtt-period').value),
+        keepalive_seconds: Number(document.querySelector('#mqtt-keepalive').value),
+        tls_enabled: Number(document.querySelector('#mqtt-tls').checked),
+        clean_session: Number(document.querySelector('#mqtt-clean-session').checked),
+        retain_status: Number(document.querySelector('#mqtt-retain').checked),
+        ca_certificate: document.querySelector('#mqtt-ca').value,
+        clear_password: Number(document.querySelector('#mqtt-clear-password').checked),
+        clear_ca_certificate: Number(document.querySelector('#mqtt-clear-ca').checked)
+      };
+
+      mqttSave.disabled = true;
+      mqttMessage.textContent = 'Enregistrement de la configuration MQTT…';
+      try {
+        const response = await fetch('/api/mqtt/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(settings)
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        document.querySelector('#mqtt-password').value = '';
+        document.querySelector('#mqtt-ca').value = '';
+        document.querySelector('#mqtt-clear-password').checked = false;
+        document.querySelector('#mqtt-clear-ca').checked = false;
+        mqttMessage.textContent = 'Configuration enregistrée en mémoire non volatile. Connexion en cours ou client désactivé.';
+        await refreshMqtt();
+      } catch (error) {
+        mqttMessage.textContent = `Impossible d’enregistrer la configuration MQTT : ${error.message}`;
+      } finally {
+        mqttSave.disabled = false;
+      }
+    });
+
     refreshDeviceName();
     refreshNetwork();
+    refreshMqtt();
     refresh();
     setInterval(refresh, 1000);
+    setInterval(refreshMqtt, 5000);
   </script>
 </body>
 </html>

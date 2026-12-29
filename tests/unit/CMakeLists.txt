@@ -6,6 +6,7 @@ project(heimdall_unit_tests)
 target_sources(app PRIVATE
   src/main.c
   ../../src/device_name.c
+  ../../src/mqtt_config.c
   ../../src/network_config.c
 )
 target_include_directories(app PRIVATE ../../src)

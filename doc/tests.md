@@ -11,6 +11,9 @@ de test.
 
 - Tests du parseur JSON IPv4 : DHCP, configuration statique complète, champs
   manquants, mode inconnu, adresse invalide et masque non contigu.
+- Tests MQTT : valeurs par défaut, contraintes de configuration TLS/QoS et
+  périodes, conservation des secrets laissés vides et validation des commandes
+  booléennes JSON.
 - Tests du module `device_name` : nom par défaut, restauration, validation,
   sauvegarde et conservation de l'ancien état si la sauvegarde échoue.
 - Les fonctions de stockage sont simulées avec **FFF** pour isoler les
@@ -22,13 +25,15 @@ de test.
   `native_sim`.
 - Vérifie les valeurs absentes, la sauvegarde/relecture du nom et du réseau,
   la validation du nom, le remontage de ZMS et des centaines de mises à jour
-  d'une même clé.
+  d'une même clé. Vérifie également la sauvegarde/restauration d'une
+  configuration MQTT, y compris les champs TLS et QoS.
 - La partition simulée est effacée avant chaque test pour rendre les cas
   indépendants.
 
-L'interface HTTP complète, le GPIO réel, Ethernet et le comportement de la
-carte après coupure d'alimentation restent à valider sur matériel. La flash
-simulée ne remplace pas ces essais.
+Le client MQTT sur broker réel (avec et sans TLS), l'interface HTTP complète,
+le GPIO réel, Ethernet et le comportement de la carte après coupure
+d'alimentation restent à valider sur matériel. La flash simulée ne remplace pas
+ces essais.
 
 ## Exécution
 

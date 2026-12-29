@@ -42,10 +42,20 @@ vie spécifiées par le fabricant du flash.
 | ---: | --- |
 | `1` | Nom de l'appareil, chaîne terminée par NUL |
 | `2` | Configuration réseau binaire versionnée : mode, IPv4, masque, passerelle |
+| `3` | Configuration MQTT versionnée : hôte, port, identité, secrets, topics, QoS, temporisations, TLS et certificat CA |
+
+L'enregistrement MQTT contient le mot de passe et le certificat CA en clair.
+TLS protège le transport réseau, mais ne chiffre pas ces données au repos.
+L'accès physique à la flash permet donc leur lecture; ne pas considérer ZMS
+comme un coffre de secrets.
 
 Un premier montage sur flash vierge initialise automatiquement les métadonnées.
 La validation du nom et du réseau est effectuée avant la sauvegarde; la lecture
 rejette une valeur absente, tronquée ou au format incompatible.
+La configuration MQTT est également validée à l'enregistrement et sa version
+de format est vérifiée à la lecture. Les valeurs sont mises à jour comme des
+enregistrements ZMS; la journalisation/rotation ZMS réutilise les secteurs pour
+les changements répétés, plutôt que d'effacer une zone fixe à chaque écriture.
 
 ## Flash simulée des tests
 

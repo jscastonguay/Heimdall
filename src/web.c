@@ -12,14 +12,36 @@
 
 #include "device_name.h"
 #include "io.h"
+#include "mqtt_client.h"
+#include "mqtt_config.h"
 #include "network.h"
 #include "network_config.h"
+#include "storage.h"
 #include "web.h"
 
 #define DEVICE_NAME_JSON_BUFFER_SIZE (DEVICE_NAME_BUFFER_SIZE * 6 + 16)
 
 struct name_request {
     char name[DEVICE_NAME_BUFFER_SIZE];
+};
+
+struct mqtt_status_response {
+    char broker_host[MQTT_BROKER_HOST_MAX];
+    char client_id[MQTT_CLIENT_ID_MAX];
+    char username[MQTT_USERNAME_MAX];
+    char status_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    int32_t port;
+    int32_t qos;
+    int32_t keepalive_seconds;
+    int32_t publish_period_seconds;
+    int32_t tls_enabled;
+    int32_t clean_session;
+    int32_t retain_status;
+    int32_t has_password;
+    int32_t has_ca_certificate;
+    int32_t connected;
+    int32_t error;
 };
 
 static uint16_t http_port = 80;
@@ -422,6 +444,182 @@ static struct http_resource_detail_dynamic network_config_resource_detail = {
     .cb = network_config_handler,
 };
 
+static const struct json_obj_descr mqtt_status_descr[] = {
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, broker_host, JSON_TOK_STRING_BUF),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, client_id, JSON_TOK_STRING_BUF),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, username, JSON_TOK_STRING_BUF),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, status_topic, JSON_TOK_STRING_BUF),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, command_topic, JSON_TOK_STRING_BUF),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, port, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, qos, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, keepalive_seconds, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, publish_period_seconds, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, tls_enabled, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, clean_session, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, retain_status, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, has_password, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, has_ca_certificate, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, connected, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct mqtt_status_response, error, JSON_TOK_NUMBER),
+};
+
+static int mqtt_status_handler(struct http_client_ctx *client,
+                   enum http_transaction_status status,
+                   const struct http_request_ctx *request_ctx,
+                   struct http_response_ctx *response_ctx, void *user_data)
+{
+    static char response[1024];
+    struct mqtt_settings settings;
+    struct mqtt_status_response status_data = { 0 };
+    bool connected;
+    int error;
+    int ret;
+
+    ARG_UNUSED(client);
+    ARG_UNUSED(request_ctx);
+    ARG_UNUSED(user_data);
+
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+        return 0;
+    }
+
+    mqtt_client_get_status(&settings, &connected, &error);
+    snprintk(status_data.broker_host, sizeof(status_data.broker_host), "%s",
+             settings.broker_host);
+    snprintk(status_data.client_id, sizeof(status_data.client_id), "%s",
+             settings.client_id);
+    snprintk(status_data.username, sizeof(status_data.username), "%s",
+             settings.username);
+    snprintk(status_data.status_topic, sizeof(status_data.status_topic), "%s",
+             settings.status_topic);
+    snprintk(status_data.command_topic, sizeof(status_data.command_topic), "%s",
+             settings.command_topic);
+    status_data.port = settings.port;
+    status_data.qos = settings.qos;
+    status_data.keepalive_seconds = settings.keepalive_seconds;
+    status_data.publish_period_seconds = settings.publish_period_seconds;
+    status_data.tls_enabled = settings.tls_enabled;
+    status_data.clean_session = settings.clean_session;
+    status_data.retain_status = settings.retain_status;
+    status_data.has_password = settings.password[0] != '\0';
+    status_data.has_ca_certificate = settings.ca_certificate[0] != '\0';
+    status_data.connected = connected;
+    status_data.error = error;
+
+    ret = json_obj_encode_buf(mqtt_status_descr, ARRAY_SIZE(mqtt_status_descr),
+                  &status_data, response, sizeof(response));
+    if (ret < 0) {
+        return ret;
+    }
+
+    response_ctx->status = HTTP_200_OK;
+    response_ctx->body = (const uint8_t *)response;
+    response_ctx->body_len = strlen(response);
+    response_ctx->final_chunk = true;
+    return 0;
+}
+
+static struct http_resource_detail_dynamic mqtt_status_resource_detail = {
+    .common = {
+        .type = HTTP_RESOURCE_TYPE_DYNAMIC,
+        .bitmask_of_supported_http_methods = BIT(HTTP_GET),
+        .content_type = "application/json",
+    },
+    .cb = mqtt_status_handler,
+};
+
+static int mqtt_config_handler(struct http_client_ctx *client,
+                   enum http_transaction_status status,
+                   const struct http_request_ctx *request_ctx,
+                   struct http_response_ctx *response_ctx, void *user_data)
+{
+    static char payload[8192];
+    static size_t payload_length;
+    static bool invalid_payload;
+    static const uint8_t saved_response[] = "{\"saved\":true}";
+    static const uint8_t invalid_response[] = "{\"error\":\"configuration MQTT invalide\"}";
+    static const uint8_t storage_error_response[] = "{\"error\":\"sauvegarde MQTT impossible\"}";
+    struct mqtt_settings current;
+    struct mqtt_settings requested;
+    bool connected;
+    int last_error;
+    int ret;
+
+    ARG_UNUSED(client);
+    ARG_UNUSED(user_data);
+
+    if (status == HTTP_SERVER_TRANSACTION_ABORTED ||
+        status == HTTP_SERVER_TRANSACTION_COMPLETE) {
+        payload_length = 0;
+        invalid_payload = false;
+        return 0;
+    }
+
+    if (request_ctx->data_len > sizeof(payload) - 1 - payload_length) {
+        invalid_payload = true;
+    } else if (request_ctx->data_len > 0 && !invalid_payload) {
+        memcpy(payload + payload_length, request_ctx->data, request_ctx->data_len);
+        payload_length += request_ctx->data_len;
+    }
+
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+        return 0;
+    }
+
+    if (invalid_payload || payload_length == 0) {
+        ret = -EINVAL;
+    } else {
+        payload[payload_length] = '\0';
+        mqtt_client_get_status(&current, &connected, &last_error);
+        ret = mqtt_settings_parse(payload, payload_length, &current, &requested);
+    }
+    payload_length = 0;
+    invalid_payload = false;
+
+    if (ret < 0) {
+        response_ctx->status = HTTP_400_BAD_REQUEST;
+        response_ctx->body = invalid_response;
+        response_ctx->body_len = sizeof(invalid_response) - 1;
+        response_ctx->final_chunk = true;
+        return 0;
+    }
+
+    ret = storage_save_mqtt(&requested);
+    if (ret < 0) {
+        printk("Erreur %d : sauvegarde de la configuration MQTT dans ZMS\n", ret);
+        response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
+        response_ctx->body = storage_error_response;
+        response_ctx->body_len = sizeof(storage_error_response) - 1;
+        response_ctx->final_chunk = true;
+        return 0;
+    }
+
+    ret = mqtt_client_update_settings(&requested);
+    if (ret < 0) {
+        printk("Erreur %d : application de la configuration MQTT\n", ret);
+        response_ctx->status = HTTP_500_INTERNAL_SERVER_ERROR;
+        response_ctx->body = storage_error_response;
+        response_ctx->body_len = sizeof(storage_error_response) - 1;
+        response_ctx->final_chunk = true;
+        return 0;
+    }
+
+    response_ctx->status = HTTP_200_OK;
+    response_ctx->body = saved_response;
+    response_ctx->body_len = sizeof(saved_response) - 1;
+    response_ctx->final_chunk = true;
+    return 0;
+}
+
+static struct http_resource_detail_dynamic mqtt_config_resource_detail = {
+    .common = {
+        .type = HTTP_RESOURCE_TYPE_DYNAMIC,
+        .bitmask_of_supported_http_methods = BIT(HTTP_POST),
+        .content_type = "application/json",
+    },
+    .cb = mqtt_config_handler,
+};
+
 HTTP_SERVICE_DEFINE(heimdall_http_service, NULL, &http_port, 1, 1, NULL, NULL, NULL);
 
 HTTP_RESOURCE_DEFINE(index_html_resource, heimdall_http_service, "/",
@@ -438,6 +636,10 @@ HTTP_RESOURCE_DEFINE(network_status_resource, heimdall_http_service, "/api/netwo
              &network_status_resource_detail);
 HTTP_RESOURCE_DEFINE(network_config_resource, heimdall_http_service, "/api/network/config",
              &network_config_resource_detail);
+HTTP_RESOURCE_DEFINE(mqtt_status_resource, heimdall_http_service, "/api/mqtt",
+             &mqtt_status_resource_detail);
+HTTP_RESOURCE_DEFINE(mqtt_config_resource, heimdall_http_service, "/api/mqtt/config",
+             &mqtt_config_resource_detail);
 
 int web_server_start(void)
 {

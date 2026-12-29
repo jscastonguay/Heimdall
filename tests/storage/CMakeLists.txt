@@ -5,6 +5,7 @@ project(heimdall_storage_tests)
 
 target_sources(app PRIVATE
   src/main.c
+  ../../src/mqtt_config.c
   ../../src/storage.c
 )
 target_include_directories(app PRIVATE ../../src)

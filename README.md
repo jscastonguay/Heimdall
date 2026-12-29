@@ -1,9 +1,9 @@
 # Heimdall
 
 Application Zephyr pour la carte **NUCLEO-H753ZI**. Elle expose une page web
-pour consulter et commander les E/S, modifier le nom de l'appareil et configurer
-le réseau IPv4. Les détails d'architecture, de stockage, de mémoire et de tests
-sont dans [`doc/`](doc/).
+pour consulter et commander les E/S, modifier le nom de l'appareil, configurer
+le réseau IPv4 et un client MQTT sécurisé. Les détails d'architecture, de
+stockage, de mémoire et de tests sont dans [`doc/`](doc/).
 
 ## Compilation
 
