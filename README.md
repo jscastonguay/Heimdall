@@ -2,8 +2,8 @@
 
 Application Zephyr pour la carte **NUCLEO-H753ZI**. Elle expose une page web
 pour consulter et commander les E/S, modifier le nom de l'appareil, configurer
-le réseau IPv4 et un client MQTT sécurisé. Les détails d'architecture, de
-stockage, de mémoire et de tests sont dans [`doc/`](doc/).
+le réseau IPv4 et un client MQTT configurable (TLS optionnel). Les détails
+d'architecture, de stockage, de mémoire et de tests sont dans [`doc/`](doc/).
 
 ## Compilation
 
@@ -52,5 +52,6 @@ Les suites et limites des métriques sont détaillées dans
 ## Documentation détaillée
 
 - [Conception et composants](doc/conception.md)
+- [Guide d'utilisation MQTT](doc/utilisation-mqtt.md)
 - [Mappage mémoire et persistance](doc/memoire.md)
 - [Tests unitaires et couverture](doc/tests.md)

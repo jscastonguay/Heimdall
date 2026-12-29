@@ -60,6 +60,9 @@ CA PEM.
 
 ## Client MQTT
 
+Pour les étapes de configuration et l'utilisation des formats JSON, consulter
+le [guide d'utilisation MQTT](utilisation-mqtt.md).
+
 Le client utilise MQTT 3.1.1 sur IPv4. Son thread est séparé de la boucle
 principale; il gère les reconnexions, la notification des changements et les
 publications périodiques. La publication d'état est envoyée immédiatement à la
