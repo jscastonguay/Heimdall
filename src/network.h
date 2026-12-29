@@ -6,10 +6,10 @@
 #include "app_settings.h"
 
 struct network_status {
-	struct network_settings settings;
-	char current_ipv4[NET_IPV4_ADDR_LEN];
-	bool pending;
-	int error;
+    struct network_settings settings;
+    char current_ipv4[NET_IPV4_ADDR_LEN];
+    bool pending;
+    int error;
 };
 
 int network_init(void);

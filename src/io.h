@@ -4,8 +4,8 @@
 #include <stdbool.h>
 
 struct io_state {
-	bool input_active;
-	bool output_active;
+    bool input_active;
+    bool output_active;
 };
 
 int io_init(void);

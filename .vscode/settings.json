@@ -20,6 +20,9 @@
         "**/build/twister-*/**": true,
         "**/build/twister-out*/**": true,
         "**/build/twister-coverage*/**": true
-    }
+    },
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4,
+    "editor.detectIndentation": false,
 }
 

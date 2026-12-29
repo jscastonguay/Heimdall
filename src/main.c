@@ -12,41 +12,41 @@
 
 int main(void)
 {
-	int ret;
+    int ret;
 
-	printk("Heimdall %s\n", HEIMDALL_VERSION);
+    printk("Heimdall %s\n", HEIMDALL_VERSION);
 
-	ret = storage_init();
-	if (ret < 0) {
-		return ret;
-	}
+    ret = storage_init();
+    if (ret < 0) {
+        return ret;
+    }
 
-	ret = io_init();
-	if (ret < 0) {
-		return ret;
-	}
+    ret = io_init();
+    if (ret < 0) {
+        return ret;
+    }
 
-	ret = device_name_init();
-	if (ret < 0) {
-		return ret;
-	}
+    ret = device_name_init();
+    if (ret < 0) {
+        return ret;
+    }
 
-	ret = network_init();
-	if (ret < 0) {
-		return ret;
-	}
+    ret = network_init();
+    if (ret < 0) {
+        return ret;
+    }
 
-	ret = web_start();
-	if (ret < 0) {
-		return ret;
-	}
+    ret = web_start();
+    if (ret < 0) {
+        return ret;
+    }
 
-	while (true) {
-		ret = io_poll_input();
-		if (ret < 0) {
-			return ret;
-		}
+    while (true) {
+        ret = io_poll_input();
+        if (ret < 0) {
+            return ret;
+        }
 
-		k_msleep(50);
-	}
+        k_msleep(50);
+    }
 }
