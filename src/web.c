@@ -469,8 +469,8 @@ static int mqtt_status_handler(struct http_client_ctx *client,
                    struct http_response_ctx *response_ctx, void *user_data)
 {
     static char response[1024];
-    struct mqtt_settings settings;
-    struct mqtt_status_response status_data = { 0 };
+    static struct mqtt_settings settings;
+    static struct mqtt_status_response status_data;
     bool connected;
     int error;
     int ret;
@@ -483,6 +483,7 @@ static int mqtt_status_handler(struct http_client_ctx *client,
         return 0;
     }
 
+    memset(&status_data, 0, sizeof(status_data));
     mqtt_client_get_status(&settings, &connected, &error);
     snprintk(status_data.broker_host, sizeof(status_data.broker_host), "%s",
              settings.broker_host);
@@ -539,8 +540,8 @@ static int mqtt_config_handler(struct http_client_ctx *client,
     static const uint8_t saved_response[] = "{\"saved\":true}";
     static const uint8_t invalid_response[] = "{\"error\":\"configuration MQTT invalide\"}";
     static const uint8_t storage_error_response[] = "{\"error\":\"sauvegarde MQTT impossible\"}";
-    struct mqtt_settings current;
-    struct mqtt_settings requested;
+    static struct mqtt_settings current;
+    static struct mqtt_settings requested;
     bool connected;
     int last_error;
     int ret;

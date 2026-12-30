@@ -18,6 +18,29 @@ La version affichée par la page est définie dans
 [`src/version.h`](src/version.h). Recompiler après toute modification de
 `HEIMDALL_VERSION`.
 
+### Compilation de diagnostic (optionnelle)
+
+Le profil diagnostic est séparé du profil normal : il utilise le fichier
+`fault-debug.conf` et le répertoire `build/fault-debug`. Il active les
+informations d'exception, la trace de pile et l'analyse périodique des piles;
+la bannière indique alors `-debug`. La configuration normale et sa bannière
+restent inchangées.
+
+Pour compiler puis flasher l'image diagnostic :
+
+```sh
+../.venv/bin/west build -b nucleo_h753zi -d build/fault-debug . \
+  -- -DEXTRA_CONF_FILE="$PWD/fault-debug.conf"
+../.venv/bin/west flash -d build/fault-debug
+```
+
+Pour revenir à l'image normale, compiler et flasher explicitement `build` :
+
+```sh
+../.venv/bin/west build -b nucleo_h753zi -d build .
+../.venv/bin/west flash -d build
+```
+
 ## Programmation de la carte
 
 Brancher la carte en USB, puis exécuter depuis la racine du projet :

@@ -15,7 +15,7 @@ int main(void)
 {
     int ret;
 
-    printk("Heimdall %s\n", HEIMDALL_VERSION);
+    printk("Heimdall %s\n", HEIMDALL_BUILD_VERSION);
 
     ret = storage_init();
     if (ret < 0) {

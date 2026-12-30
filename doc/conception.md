@@ -56,7 +56,9 @@ Le serveur HTTP est sans authentification ni chiffrement : l'utiliser
 uniquement sur un réseau de confiance.
 La pile du thread HTTP est configurée à 16 Kio pour permettre le traitement des
 handlers MQTT et de leurs structures de configuration, incluant le certificat
-CA PEM.
+CA PEM. La pile du thread principal est de 8 Kio; le diagnostic matériel avait
+montré un dépassement de sa taille précédente de 3 Kio pendant l'initialisation
+de l'application et du réseau.
 
 ## Client MQTT
 

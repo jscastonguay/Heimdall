@@ -149,6 +149,9 @@
     const mqttCurrent = document.querySelector('#mqtt-current');
     const mqttMessage = document.querySelector('#mqtt-message');
     const mqttSave = document.querySelector('#mqtt-save');
+    const mqttForm = document.querySelector('#mqtt-form');
+    let mqttFormEdited = false;
+    let mqttFormRevision = 0;
     const buttons = [...document.querySelectorAll('button')];
 
     async function refreshDeviceName() {
@@ -216,22 +219,26 @@
     }
 
     async function refreshMqtt() {
+      const requestRevision = mqttFormRevision;
+
       try {
         const response = await fetch('/api/mqtt', { cache: 'no-store' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const mqtt = await response.json();
-        document.querySelector('#mqtt-host').value = mqtt.broker_host;
-        document.querySelector('#mqtt-port').value = mqtt.port;
-        document.querySelector('#mqtt-client-id').value = mqtt.client_id;
-        document.querySelector('#mqtt-username').value = mqtt.username;
-        document.querySelector('#mqtt-status-topic').value = mqtt.status_topic;
-        document.querySelector('#mqtt-command-topic').value = mqtt.command_topic;
-        document.querySelector('#mqtt-qos').value = mqtt.qos;
-        document.querySelector('#mqtt-period').value = mqtt.publish_period_seconds;
-        document.querySelector('#mqtt-keepalive').value = mqtt.keepalive_seconds;
-        document.querySelector('#mqtt-tls').checked = !!mqtt.tls_enabled;
-        document.querySelector('#mqtt-clean-session').checked = !!mqtt.clean_session;
-        document.querySelector('#mqtt-retain').checked = !!mqtt.retain_status;
+        if (!mqttFormEdited && requestRevision === mqttFormRevision) {
+          document.querySelector('#mqtt-host').value = mqtt.broker_host;
+          document.querySelector('#mqtt-port').value = mqtt.port;
+          document.querySelector('#mqtt-client-id').value = mqtt.client_id;
+          document.querySelector('#mqtt-username').value = mqtt.username;
+          document.querySelector('#mqtt-status-topic').value = mqtt.status_topic;
+          document.querySelector('#mqtt-command-topic').value = mqtt.command_topic;
+          document.querySelector('#mqtt-qos').value = mqtt.qos;
+          document.querySelector('#mqtt-period').value = mqtt.publish_period_seconds;
+          document.querySelector('#mqtt-keepalive').value = mqtt.keepalive_seconds;
+          document.querySelector('#mqtt-tls').checked = !!mqtt.tls_enabled;
+          document.querySelector('#mqtt-clean-session').checked = !!mqtt.clean_session;
+          document.querySelector('#mqtt-retain').checked = !!mqtt.retain_status;
+        }
         mqttCurrent.textContent = mqtt.broker_host
           ? `Broker : ${mqtt.broker_host}:${mqtt.port} — ${mqtt.connected ? 'connecté' : 'déconnecté'}`
           : 'Client MQTT désactivé (aucun broker configuré).';
@@ -250,6 +257,15 @@
       if (port.value === '8883' || port.value === '1883') {
         port.value = event.target.checked ? '8883' : '1883';
       }
+    });
+
+    mqttForm.addEventListener('input', () => {
+      mqttFormEdited = true;
+      mqttFormRevision++;
+    });
+    mqttForm.addEventListener('change', () => {
+      mqttFormEdited = true;
+      mqttFormRevision++;
     });
 
     async function setOutput(active) {
@@ -332,7 +348,7 @@
       }
     });
 
-    document.querySelector('#mqtt-form').addEventListener('submit', async event => {
+    mqttForm.addEventListener('submit', async event => {
       event.preventDefault();
       const settings = {
         broker_host: document.querySelector('#mqtt-host').value.trim(),
@@ -366,6 +382,8 @@
         document.querySelector('#mqtt-ca').value = '';
         document.querySelector('#mqtt-clear-password').checked = false;
         document.querySelector('#mqtt-clear-ca').checked = false;
+        mqttFormEdited = false;
+        mqttFormRevision++;
         mqttMessage.textContent = 'Configuration enregistrée en mémoire non volatile. Connexion en cours ou client désactivé.';
         await refreshMqtt();
       } catch (error) {
